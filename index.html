@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#1b1f3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mot de passe">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Mot de passe</title>
+<meta name="claude:search" content="Jeu de mots en duo inspiré du jeu télévisé Mot de passe, à jouer sur un seul téléphone qu'on se passe. Un joueur voit le mot secret et donne des indices d'un seul mot à voix haute, l'autre devine. Mode classique à points dégressifs ou mode chrono où l'on fait deviner un maximum de mots en temps limité. Thèmes au choix, score et record, interface sombre à gros boutons.">
+<style>
+:root{--bg:#1b1f3a;--card:#262b50;--ink:#f4f1ff;--mute:#a8a6c9;--acc:#ffc94d;--ok:#4ade80;--ko:#fb7185;--line:#3a4075}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+#app{min-height:100%;display:flex;flex-direction:column;padding:max(16px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
+h1{font-size:34px;margin:8px 0 2px;letter-spacing:.5px}
+h2{font-size:22px;margin:6px 0}
+p{line-height:1.45}
+.mute{color:var(--mute)}
+.card{background:var(--card);border-radius:18px;padding:16px;margin:12px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.grow{flex:1}
+.spacer{flex:1}
+button{font:inherit;color:inherit;border:0;border-radius:16px;padding:16px 18px;font-weight:700;font-size:18px;background:var(--line);cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.97)}
+.big{width:100%;padding:20px;font-size:21px}
+.primary{background:var(--acc);color:#2a2200}
+.good{background:var(--ok);color:#052e16}
+.bad{background:var(--ko);color:#4c0519}
+.ghost{background:transparent;border:2px solid var(--line)}
+.chip{padding:10px 14px;font-size:15px;border-radius:999px;background:var(--bg);border:2px solid var(--line);font-weight:600}
+.chip.on{background:var(--acc);color:#2a2200;border-color:var(--acc)}
+input[type=text]{font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+label{font-size:14px;color:var(--mute);display:block;margin:10px 0 6px}
+.word{font-size:clamp(34px,11vw,56px);font-weight:800;text-align:center;margin:18px 0;word-break:break-word;color:var(--acc)}
+.dots{display:flex;gap:8px;justify-content:center;margin:12px 0}
+.dot{width:38px;height:38px;border-radius:50%;border:3px solid var(--line);display:grid;place-items:center;font-weight:800;color:var(--mute)}
+.dot.done{background:var(--line);color:var(--ink)}
+.dot.cur{border-color:var(--acc);color:var(--acc)}
+.pts{font-size:64px;font-weight:900;text-align:center;margin:8px 0}
+.center{text-align:center}
+.score{display:flex;justify-content:space-between;font-size:15px;color:var(--mute)}
+.list div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+.list div:last-child{border:0}
+.bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc)}
+.hidden-word{filter:blur(14px);user-select:none}
+small{color:var(--mute)}
+.modal{position:fixed;inset:0;background:#0009;display:grid;place-items:center;padding:24px;z-index:9}
+.modal .card{max-width:420px;width:100%}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="words.js"></script>
+<script>
+(()=>{
+"use strict";
+const $=s=>document.querySelector(s);
+const app=$("#app");
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+
+// ---- Mots -------------------------------------------------------------
+const CATS=Object.fromEntries(Object.entries(WORDS).map(([k,v])=>[k,[...new Set(v.split(",").map(s=>s.trim()).filter(Boolean))]]));
+const CAT_NAMES=Object.keys(CATS);
+const key=(c,w)=>c+"|"+w;
+let seen=new Set(LS.get("mdp_seen",[]));
+const saveSeen=()=>LS.set("mdp_seen",[...seen]);
+const total=cats=>cats.reduce((n,c)=>n+CATS[c].length,0);
+const unseen=cats=>cats.reduce((n,c)=>n+CATS[c].filter(w=>!seen.has(key(c,w))).length,0);
+
+// Pioche de mots jamais joués ; un mot n'est marqué « joué » qu'une fois affiché.
+function Deck(cats){
+  let pool=[];
+  const build=()=>{
+    pool=[];for(const c of cats)for(const w of CATS[c])if(!seen.has(key(c,w)))pool.push([c,w]);
+    if(!pool.length){for(const c of cats)for(const w of CATS[c])seen.delete(key(c,w));saveSeen();return build()}
+    for(let i=pool.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[pool[i],pool[j]]=[pool[j],pool[i]]}
+  };
+  build();
+  return{next(){if(!pool.length)build();const x=pool.pop();seen.add(key(...x));saveSeen();return x}};
+}
+
+// ---- Réglages ---------------------------------------------------------
+const CFG=Object.assign({names:["Joueur 1","Joueur 2"],cats:CAT_NAMES.slice(),mode:"classic",n:5,clues:5,dur:60},LS.get("mdp_cfg",{}));
+CFG.cats=CFG.cats.filter(c=>CATS[c]);if(!CFG.cats.length)CFG.cats=CAT_NAMES.slice();
+if(![3,5,8,10].includes(CFG.n))CFG.n=5;
+const saveCfg=()=>LS.set("mdp_cfg",CFG);
+let G=null; // partie en cours
+
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const buzz=ms=>{try{navigator.vibrate&&navigator.vibrate(ms)}catch{}};
+let ac=null;
+const beep=(f=880,d=.12)=>{try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.15;o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch{}};
+function ask(msg,yes){const m=document.createElement('div');m.className='modal';m.innerHTML=`<div class="card"><p>${esc(msg)}</p><div class="row"><button class="ghost grow" data-a="0">Annuler</button><button class="primary grow" data-a="1">Oui</button></div></div>`;m.onclick=e=>{const a=e.target.dataset.a;if(a==null)return;m.remove();if(a==="1")yes()};document.body.appendChild(m)}
+const render=h=>{app.innerHTML=h;window.scrollTo(0,0)};
+const chips=(id,vals,cur,fmt=v=>v)=>`<div class="row" id="${id}">${vals.map(v=>`<button class="chip ${cur===v?"on":""}" data-v="${v}">${fmt(v)}</button>`).join("")}</div>`;
+const pl=n=>n>1?"s":"";
+
+// ---- Accueil ----------------------------------------------------------
+function home(){
+  stopTimer();
+  const t=total(CFG.cats),u=unseen(CFG.cats),C=CFG.mode==="chrono";
+  render(`
+  <h1>Mot de passe</h1>
+  <p class="mute">Un indice, un seul mot. Ensemble contre le mot !</p>
+  <div class="card">
+    <label>Joueurs</label>
+    <div class="row"><input class="grow" id="n0" type="text" value="${esc(CFG.names[0])}" maxlength="14"><input class="grow" id="n1" type="text" value="${esc(CFG.names[1])}" maxlength="14"></div>
+    <label>Mode</label>
+    ${chips("mode",["classic","chrono"],CFG.mode,v=>v==="classic"?"Classique":"Chrono")}
+    <p class="mute" style="font-size:14px;margin:8px 0 0">${C?"Chacun son tour : faire deviner un maximum de mots avant la fin du temps. 1 mot trouvé = 1 point.":"Chacun son tour : une série de mots à faire deviner, moins d'indices = plus de points."}</p>
+    ${C?`<label>Temps par joueur</label>${chips("dur",[30,45,60,90,120],CFG.dur,v=>v+" s")}`
+       :`<label>Mots à faire deviner, par joueur</label>${chips("nn",[3,5,8,10],CFG.n)}
+         <label>Indices maximum par mot</label>${chips("cl",[3,4,5,6],CFG.clues)}`}
+    <label>Thèmes</label>
+    <div class="row" id="cats">${CAT_NAMES.map(c=>`<button class="chip ${CFG.cats.includes(c)?"on":""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+    <div class="row" style="margin-top:10px"><button class="chip" id="all">Tout</button><button class="chip" id="none">Aucun</button></div>
+  </div>
+  <p class="center"><small>${u} mot${pl(u)} jamais joué${pl(u)} sur ${t} dans ces thèmes</small></p>
+  <div class="spacer"></div>
+  <button class="big primary" id="go" ${CFG.cats.length?"":"disabled"}>Jouer</button>
+  <div class="row" style="margin-top:10px">
+    <button class="ghost grow" id="rules">Règles</button>
+    <button class="ghost grow" id="reset">Remettre les mots à zéro</button>
+  </div>`);
+  const readNames=()=>{CFG.names=[$("#n0").value.trim()||"Joueur 1",$("#n1").value.trim()||"Joueur 2"]};
+  const set=(f)=>e=>{const v=e.target.dataset.v;if(v==null)return;readNames();f(v);saveCfg();home()};
+  $("#mode").onclick=set(v=>CFG.mode=v);
+  if(C)$("#dur").onclick=set(v=>CFG.dur=+v);
+  else{$("#nn").onclick=set(v=>CFG.n=+v);$("#cl").onclick=set(v=>CFG.clues=+v)}
+  $("#cats").onclick=e=>{const c=e.target.dataset.c;if(!c)return;readNames();CFG.cats=CFG.cats.includes(c)?CFG.cats.filter(x=>x!==c):[...CFG.cats,c];saveCfg();home()};
+  $("#all").onclick=()=>{readNames();CFG.cats=CAT_NAMES.slice();saveCfg();home()};
+  $("#none").onclick=()=>{readNames();CFG.cats=[];saveCfg();home()};
+  $("#rules").onclick=()=>{readNames();saveCfg();rules()};
+  $("#reset").onclick=()=>ask("Tous les mots redeviendront « jamais joués ». Continuer ?",()=>{seen=new Set();saveSeen();readNames();saveCfg();home()});
+  $("#go").onclick=()=>{readNames();saveCfg();start()};
+}
+
+function rules(){
+  render(`
+  <h2>Règles</h2>
+  <div class="card">
+    <p><b>Principe :</b> le donneur voit le mot secret et donne des indices <b>à voix haute</b> ; le devineur ne regarde pas l'écran.</p>
+    <p><b>Un indice = un seul mot.</b> Pas de dérivé du mot secret (pour « chanteur » : pas « chanter »), pas de traduction, pas de lettres ni de gestes.</p>
+    <p><b>Déroulé :</b> un joueur fait deviner tous ses mots d'affilée, puis on inverse les rôles.</p>
+    <p><b>Classique :</b> trouvé à l'indice n°1 = ${CFG.clues} pts, n°2 = ${CFG.clues-1} pts… dernier indice = 1 pt. Raté ou passé = 0.</p>
+    <p><b>Chrono :</b> un temps fixe par joueur (ex. ${CFG.dur} s). Chaque mot trouvé = 1 pt ; « Passer » change de mot sans pénalité. Nombre d'indices libre, mais toujours un seul mot par indice.</p>
+    <p>Le score est commun : vous jouez ensemble pour battre votre record.</p>
+  </div>
+  <div class="spacer"></div>
+  <button class="big" id="b">Retour</button>`);
+  $("#b").onclick=home;
+}
+
+// ---- Partie : commun ----------------------------------------------------
+function start(){
+  const first=Math.random()<.5?0:1;
+  G={mode:CFG.mode,deck:Deck(CFG.cats),order:[first,1-first],turn:0,results:[],word:null,clue:1,reveal:true};
+  if(G.mode==="classic")G.k=0;
+  intro();
+}
+const giver=()=>G.order[G.turn];
+const scoreOf=p=>G.results.filter(r=>p==null||r.giver===p).reduce((s,r)=>s+r.pts,0);
+
+function intro(){
+  const g=CFG.names[giver()],d=CFG.names[1-giver()],C=G.mode==="chrono";
+  render(`
+  <div class="score"><span>${G.turn?"2e":"1er"} joueur sur 2</span><span>${scoreOf()} pt${pl(scoreOf())}</span></div>
+  <div class="spacer"></div>
+  <div class="center">
+    <p class="mute">Au tour de</p>
+    <h1 style="font-size:42px">${esc(g)}</h1>
+    <p>de faire deviner ${C?`un maximum de mots en <b>${CFG.dur} secondes</b>`:`<b>${CFG.n} mots</b> d'affilée`} à <b>${esc(d)}</b></p>
+    <p class="mute">${esc(d)}, ne regarde pas l'écran !<br>${esc(g)}, prends le téléphone.</p>
+  </div>
+  <div class="spacer"></div>
+  <button class="big primary" id="go">${C?"Lancer le chrono":"Voir le premier mot"}</button>
+  <button class="ghost" id="quit" style="margin-top:10px">Abandonner la partie</button>`);
+  $("#go").onclick=()=>{G.word=G.deck.next();G.clue=1;G.reveal=true;if(C){startTimer();chronoPlay()}else play()};
+  $("#quit").onclick=()=>ask("Abandonner la partie ?",home);
+}
+
+function nextTurn(){G.turn++;G.turn<2?intro():end()}
+
+// ---- Mode classique -----------------------------------------------------
+function play(){
+  const [cat,word]=G.word,last=G.clue>=CFG.clues,p=CFG.clues-G.clue+1;
+  const dots=Array.from({length:CFG.clues},(_,k)=>`<div class="dot ${k+1<G.clue?"done":k+1===G.clue?"cur":""}">${k+1}</div>`).join("");
+  render(`
+  <div class="score"><span>${esc(CFG.names[giver()])} · mot ${G.k+1}/${CFG.n}</span><span>${scoreOf()} pt${pl(scoreOf())}</span></div>
+  <div class="bar" style="margin-top:6px"><i style="width:${G.k/CFG.n*100}%"></i></div>
+  <p class="center mute" style="margin:14px 0 0;font-size:14px">${esc(cat)}</p>
+  <div class="word ${G.reveal?"":"hidden-word"}">${esc(word)}</div>
+  <button class="ghost" id="eye" style="align-self:center;padding:8px 16px;font-size:15px">${G.reveal?"Masquer":"Afficher"}</button>
+  <p class="center mute" style="margin-top:18px">Indice n°${G.clue} : un seul mot, à voix haute</p>
+  <div class="dots">${dots}</div>
+  <p class="center">Si trouvé maintenant : <b style="color:var(--acc)">${p} pt${pl(p)}</b></p>
+  <div class="spacer"></div>
+  <button class="big good" id="ok">✓ Trouvé !</button>
+  <div class="row" style="margin-top:10px">
+    ${last?`<button class="bad grow" id="ko">✗ Raté</button>`:`<button class="primary grow" id="next">Indice suivant →</button>`}
+    <button class="ghost" id="skip">Passer</button>
+  </div>`);
+  $("#eye").onclick=()=>{G.reveal=!G.reveal;play()};
+  $("#ok").onclick=()=>finish(p,"found");
+  if($("#next"))$("#next").onclick=()=>{G.clue++;buzz(15);play()};
+  if($("#ko"))$("#ko").onclick=()=>finish(0,"miss");
+  $("#skip").onclick=()=>finish(0,"skip");
+}
+
+function finish(pts,status){
+  const [cat,word]=G.word;
+  G.results.push({word,cat,pts,status,clue:G.clue,giver:giver()});
+  buzz(pts?40:[30,40,30]);
+  const label={found:`Trouvé à l'indice n°${G.clue}`,miss:"Pas trouvé",skip:"Passé"}[status];
+  const lastOfTurn=G.k+1>=CFG.n;
+  render(`
+  <div class="spacer"></div>
+  <div class="center">
+    <p class="mute">Le mot était</p>
+    <div class="word" style="margin:6px 0">${esc(word)}</div>
+    <div class="pts" style="color:${pts?"var(--ok)":"var(--ko)"}">${pts?"+"+pts:"0"}</div>
+    <p class="mute">${label}</p>
+    <p>Total : <b>${scoreOf()}</b></p>
+  </div>
+  <div class="spacer"></div>
+  <button class="big primary" id="n">${lastOfTurn?(G.turn?"Voir le résultat":"Changer de rôle"):"Mot suivant"}</button>`);
+  $("#n").onclick=()=>{
+    if(lastOfTurn){G.k=0;nextTurn()}
+    else{G.k++;G.word=G.deck.next();G.clue=1;G.reveal=true;play()}
+  };
+}
+
+// ---- Mode chrono ----------------------------------------------------------
+let T=null;
+function stopTimer(){if(T){clearInterval(T.id);T=null}}
+function startTimer(){
+  stopTimer();
+  T={end:Date.now()+CFG.dur*1000,last:null};
+  T.id=setInterval(tick,100);tick();
+}
+function tick(){
+  if(!T)return;
+  const ms=Math.max(0,T.end-Date.now()),s=Math.ceil(ms/1000);
+  const el=$("#t"),bar=$("#tb");
+  if(el){el.textContent=s;el.style.color=s<=5?"var(--ko)":""}
+  if(bar)bar.style.width=(ms/(CFG.dur*1000)*100)+"%";
+  if(s!==T.last){if(s<=3&&s>0)beep(660,.08);T.last=s}
+  if(ms<=0){stopTimer();beep(440,.5);buzz([200,80,200]);timeUp()}
+}
+function chronoPlay(){
+  const [cat,word]=G.word;
+  const mine=G.results.filter(r=>r.giver===giver());
+  const found=mine.filter(r=>r.status==="found").length;
+  render(`
+  <div class="score"><span>${esc(CFG.names[giver()])} fait deviner</span><span>${found} trouvé${pl(found)}</span></div>
+  <div class="bar" style="margin-top:6px"><i id="tb" style="width:100%;transition:width .1s linear"></i></div>
+  <div class="pts" id="t" style="font-size:72px;margin-top:14px">${CFG.dur}</div>
+  <p class="center mute" style="margin:0;font-size:14px">${esc(cat)}</p>
+  <div class="word">${esc(word)}</div>
+  <p class="center mute">Indices d'un seul mot, à voix haute</p>
+  <div class="spacer"></div>
+  <button class="big good" id="ok">✓ Trouvé !</button>
+  <button class="ghost big" id="skip" style="margin-top:10px">Passer →</button>`);
+  tick();
+  const done=(status)=>{G.results.push({word,cat,pts:status==="found"?1:0,status,giver:giver()});buzz(status==="found"?40:15);G.word=G.deck.next();chronoPlay()};
+  $("#ok").onclick=()=>done("found");
+  $("#skip").onclick=()=>done("skip");
+}
+function timeUp(){
+  const [cat,word]=G.word;
+  G.results.push({word,cat,pts:0,status:"miss",giver:giver()}); // mot en cours au moment du gong
+  const mine=G.results.filter(r=>r.giver===giver()),s=scoreOf(giver());
+  render(`
+  <h1 class="center">Temps écoulé !</h1>
+  <div class="pts" style="color:var(--acc)">${s}<small style="font-size:24px"> mot${pl(s)}</small></div>
+  <p class="center mute">trouvé${pl(s)} par ${esc(CFG.names[1-giver()])} avec ${esc(CFG.names[giver()])}</p>
+  <div class="card list">${mine.map(r=>`<div><span>${{found:"✅",skip:"⏭",miss:"⏱"}[r.status]} ${esc(r.word)}</span><b>${r.pts}</b></div>`).join("")}</div>
+  <div class="spacer"></div>
+  <button class="big primary" id="n">${G.turn?"Voir le résultat":"Changer de rôle"}</button>`);
+  $("#n").onclick=nextTurn;
+}
+
+// ---- Fin de partie ----------------------------------------------------------
+function end(){
+  stopTimer();
+  const C=G.mode==="chrono",s=scoreOf();
+  const k=C?"chrono-"+CFG.dur:CFG.n+"x"+CFG.clues;
+  const hist=LS.get("mdp_best",{}),prev=hist[k],rec=prev==null||s>prev;
+  if(rec){hist[k]=s;LS.set("mdp_best",hist)}
+  let msg;
+  if(C){msg=`${s} mot${pl(s)} en ${2*CFG.dur} secondes à deux`}
+  else{const p=s/(2*CFG.n*CFG.clues);msg=p>=.8?"Télépathie confirmée !":p>=.6?"Un duo bien accordé":p>=.4?"Pas mal, on se connaît bien":p>=.2?"On s'échauffe encore":"Il faut parler davantage ensemble"}
+  const ic={found:"✅",miss:"❌",skip:"⏭"};
+  const block=p=>{const rs=G.results.filter(r=>r.giver===p);return `<div class="card list"><div><b>${esc(CFG.names[p])} fait deviner</b><b>${scoreOf(p)}</b></div>${rs.map(r=>`<div><span>${C&&r.status==="miss"?"⏱":ic[r.status]} ${esc(r.word)}</span><b>${r.pts}</b></div>`).join("")}</div>`};
+  render(`
+  <h1 class="center">Partie terminée</h1>
+  <div class="pts" style="color:var(--acc)">${s}${C?`<small style="font-size:24px"> mot${pl(s)}</small>`:`<small style="font-size:24px"> / ${2*CFG.n*CFG.clues}</small>`}</div>
+  <p class="center">${msg}</p>
+  <p class="center"><small>${rec&&prev!=null?"Nouveau record pour ce format ! (ancien : "+prev+")":prev!=null?"Record pour ce format : "+prev:"Premier score enregistré pour ce format"}</small></p>
+  ${block(G.order[0])}${block(G.order[1])}
+  <div class="spacer"></div>
+  <button class="big primary" id="again">Rejouer</button>
+  <button class="ghost" id="h" style="margin-top:10px">Réglages</button>`);
+  $("#again").onclick=start;$("#h").onclick=home;
+}
+
+home();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+})();
+</script>
+</body>
+</html>
